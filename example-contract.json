@@ -1,0 +1,33 @@
+{
+  "columns": {
+    "sku": {
+      "type": "string"
+    },
+    "warehouse": {
+      "type": "string"
+    },
+    "quantity": {
+      "type": "integer"
+    },
+    "unit_price": {
+      "type": "decimal"
+    },
+    "received": {
+      "type": "date"
+    },
+    "active": {
+      "type": "boolean"
+    },
+    "notes": {
+      "required": false,
+      "nullable": true
+    }
+  },
+  "unique": [
+    [
+      "sku",
+      "warehouse"
+    ]
+  ],
+  "allow_extra": false
+}

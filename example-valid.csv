@@ -1,0 +1,3 @@
+sku,warehouse,quantity,unit_price,received,active,notes
+ITEM-101,A,20,4.25,2026-12-01,true,
+ITEM-101,B,10,4.25,2026-12-01,true,Restocked

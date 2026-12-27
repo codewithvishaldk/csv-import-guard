@@ -1,0 +1,4 @@
+sku,warehouse,quantity,unit_price,received,active,notes
+ITEM-101,A,20,4.25,2026-12-01,true,
+ITEM-101,A,not-a-number,4.25,2026-12-01,true,
+ITEM-102,B,10,NaN,2026-02-30,true,Example
