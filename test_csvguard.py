@@ -76,6 +76,70 @@ class GuardTests(unittest.TestCase):
         with self.assertRaises(ContractError):
             load_contract(self.schema)
 
+    def enable_formula_guard(self, column="memo"):
+        self.contract["columns"][column]["reject_formula_prefix"] = True
+        self.schema.write_text(json.dumps(self.contract), encoding="utf-8")
+
+    def test_formula_guard_is_opt_in(self):
+        r = self.report(self.header.strip() + ",memo\n1,north,-2.5,true,2026-01-01,=1+1\n")
+        self.assertTrue(r["valid"])
+
+    def test_formula_guard_redacts_and_counts(self):
+        self.enable_formula_guard()
+        data = self.header.strip() + ",memo\n"
+        data += "1,north,-2.5,true,2026-01-01,=1+1\n"
+        data += '2,south,3,true,2026-01-01," +1+1,PRIVATE"\n'
+        report = self.report(data, limit=1)
+        self.assertEqual(report["counts"], {"formula_prefix": 2})
+        self.assertEqual(report["issues"], [{"code": "formula_prefix", "row": 2, "column": "memo"}])
+        self.assertTrue(report["truncated"])
+        self.assertNotIn("PRIVATE", json.dumps(report))
+        self.assertNotIn("=1+1", json.dumps(report))
+
+    def test_formula_guard_unicode_and_control(self):
+        import csv
+        self.enable_formula_guard()
+        path = self.root / "input.csv"
+        values = ["＝1+1", "＋1", "－1", "＠name", "@name", "-text", "+text", "\ttext",
+                  "\rtext", "\ntext", "\x00text", " \ttext", "\u00a0=1+1", "\ufeff=1+1"]
+        with path.open("w", encoding="utf-8", newline="") as f:
+            writer = csv.writer(f)
+            writer.writerow(["id", "region", "amount", "active", "date", "memo"])
+            for i, value in enumerate(values):
+                writer.writerow([i, "north", "-1.5", "true", "2026-01-01", value])
+        report = validate(path, load_contract(self.schema))
+        self.assertEqual(report["counts"], {"formula_prefix": len(values)})
+
+    def test_formula_guard_normal_text_and_nullable(self):
+        self.enable_formula_guard()
+        r = self.report(self.header.strip() + ",memo\n1,north,-2.5,true,2026-01-01,hello = world\n"
+                        "2,north,1,true,2026-01-01,\n3,north,2,true,2026-01-01,  safe text\n")
+        self.assertTrue(r["valid"])
+
+    def test_formula_guard_optional_column_absent(self):
+        self.enable_formula_guard()
+        self.assertTrue(self.report(self.header + "1,north,1,true,2026-01-01\n")["valid"])
+
+    def test_formula_guard_rejects_bad_contracts(self):
+        self.enable_formula_guard("amount")
+        with self.assertRaises(ContractError):
+            load_contract(self.schema)
+        self.contract["columns"]["amount"].pop("reject_formula_prefix")
+        self.contract["columns"]["memo"]["reject_formula_prefix"] = "true"
+        self.schema.write_text(json.dumps(self.contract), encoding="utf-8")
+        with self.assertRaises(ContractError):
+            load_contract(self.schema)
+
+    def test_formula_guard_cli_exit(self):
+        self.enable_formula_guard()
+        script = Path(__file__).with_name("csvguard.py")
+        source = self.root / "input.csv"
+        source.write_text(self.header.strip() + ",memo\n1,north,-1,true,2026-01-01,=1+1\n", encoding="utf-8")
+        result = subprocess.run([sys.executable, str(script), str(source), str(self.schema)],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(json.loads(result.stdout)["counts"], {"formula_prefix": 1})
+
     def test_cli_exit_codes(self):
         script = Path(__file__).with_name("csvguard.py")
         source = self.root / "input.csv"

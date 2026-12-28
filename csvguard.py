@@ -16,6 +16,7 @@ INT = re.compile(r"[+-]?[0-9]+\Z")
 DEC = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)\Z")
 DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}\Z")
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*\Z")
+FORMULA_PREFIXES = frozenset("=+-@＝＋－＠\t\r\n\x00")
 
 
 class ContractError(ValueError):
@@ -35,12 +36,14 @@ def load_contract(path: Path) -> dict:
     for name, spec in cols.items():
         if not NAME.fullmatch(name) or not isinstance(spec, dict):
             raise ContractError("Invalid column declaration")
-        if set(spec) - {"type", "required", "nullable"}:
+        if set(spec) - {"type", "required", "nullable", "reject_formula_prefix"}:
             raise ContractError("Unknown column options")
         if not isinstance(spec.get("type", "string"), str) or spec.get("type", "string") not in TYPES:
             raise ContractError("Unknown column type")
-        if any(type(spec[k]) is not bool for k in ("required", "nullable") if k in spec):
+        if any(type(spec[k]) is not bool for k in ("required", "nullable", "reject_formula_prefix") if k in spec):
             raise ContractError("Column flags must be booleans")
+        if spec.get("reject_formula_prefix", False) and spec.get("type", "string") != "string":
+            raise ContractError("reject_formula_prefix is only supported on string columns")
     if type(data.get("allow_extra", False)) is not bool:
         raise ContractError("allow_extra must be a boolean")
     groups = data.get("unique", [])
@@ -68,6 +71,16 @@ def parse_value(value: str, kind: str):
     if kind == "string":
         return value
     raise ValueError("type")
+
+
+def has_formula_prefix(raw: str) -> bool:
+    """Conservative check of the first non-space character, retaining control prefixes."""
+    for char in raw:
+        if char in FORMULA_PREFIXES:
+            return True
+        if not char.isspace() and char != "\ufeff":
+            return False
+    return False
 
 
 def validate(path: Path, contract: dict, limit: int = 100, delimiter: str = ",") -> dict:
@@ -116,7 +129,11 @@ def validate(path: Path, contract: dict, limit: int = 100, delimiter: str = ",")
                     parsed = {}
                     for name, i in idx.items():
                         spec = cols[name]
-                        value = row[i].strip()
+                        raw = row[i]
+                        if spec.get("reject_formula_prefix", False) and has_formula_prefix(raw):
+                            error("formula_prefix", line, name)
+                            continue
+                        value = raw.strip()
                         if not value:
                             if not spec.get("nullable", False):
                                 error("blank_value", line, name)

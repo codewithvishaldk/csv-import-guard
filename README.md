@@ -34,6 +34,18 @@ Types: string, integer, decimal (no exponent or currency symbol), ISO date (YYYY
 
 Output is JSON with a versioned schema, total rows, per-code counts, and bounded issue list. Use `--max-issues 20` to cap details without losing counts, or `--delimiter ";"` for semicolon-separated exports. Logical row 1 is the header, even for quoted multiline records. Unknown header names are deliberately suppressed.
 
+## Optional spreadsheet formula-risk check
+
+For text fields that may later be opened in a spreadsheet, opt into a conservative prefix check:
+
+```json
+{"columns": {"reference": {"type": "string", "reject_formula_prefix": true}}}
+```
+
+This emits a redacted `formula_prefix` issue for a selected string cell starting with a potentially formula-triggering character, including full-width variants, tab, CR, LF or NUL. Leading whitespace and BOM cannot hide a flagged prefix. Legitimate text beginning with a sign or @ can also be flagged; select columns deliberately. The default is disabled, so ordinary signed numeric columns and existing contracts are unchanged. The original CSV is never modified and flagged cell contents are never included in the report.
+
+This is a **risk detector, not a spreadsheet sanitizer or a safety guarantee**. It checks only opted-in string columns, using the selected CSV dialect; it does not inspect unselected columns or certify exports safe for all spreadsheet applications. See [OWASP's CSV injection guidance](https://community.owasp.org/attacks/CSV_Injection) for context and export-specific mitigations.
+
 ## In a CI/import pipeline
 
 Run the validator before your actual importer and fail on a non-zero exit:
