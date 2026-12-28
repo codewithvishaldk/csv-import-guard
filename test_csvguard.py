@@ -101,7 +101,7 @@ class GuardTests(unittest.TestCase):
         self.enable_formula_guard()
         path = self.root / "input.csv"
         values = ["＝1+1", "＋1", "－1", "＠name", "@name", "-text", "+text", "\ttext",
-                  "\rtext", "\ntext", "\x00text", " \ttext", "\u00a0=1+1", "\ufeff=1+1"]
+                  "\rtext", "\ntext", " \ttext", "\u00a0=1+1", "\ufeff=1+1"]
         with path.open("w", encoding="utf-8", newline="") as f:
             writer = csv.writer(f)
             writer.writerow(["id", "region", "amount", "active", "date", "memo"])
@@ -109,6 +109,15 @@ class GuardTests(unittest.TestCase):
                 writer.writerow([i, "north", "-1.5", "true", "2026-01-01", value])
         report = validate(path, load_contract(self.schema))
         self.assertEqual(report["counts"], {"formula_prefix": len(values)})
+
+    def test_formula_guard_nul_fails_closed_across_python_versions(self):
+        self.enable_formula_guard()
+        # Older Python CSV implementations reject NUL during parsing.
+        # Construct the fixture directly instead of relying on csv.writer.
+        report = self.report(self.header.strip() + ",memo\n1,north,-1,true,2026-01-01,\x00text\n")
+        self.assertFalse(report["valid"])
+        self.assertIn(report["counts"], ({"formula_prefix": 1}, {"invalid_csv": 1}))
+        self.assertNotIn("text", json.dumps(report))
 
     def test_formula_guard_normal_text_and_nullable(self):
         self.enable_formula_guard()

@@ -42,7 +42,7 @@ For text fields that may later be opened in a spreadsheet, opt into a conservati
 {"columns": {"reference": {"type": "string", "reject_formula_prefix": true}}}
 ```
 
-This emits a redacted `formula_prefix` issue for a selected string cell starting with a potentially formula-triggering character, including full-width variants, tab, CR, LF or NUL. Leading whitespace and BOM cannot hide a flagged prefix. Legitimate text beginning with a sign or @ can also be flagged; select columns deliberately. The default is disabled, so ordinary signed numeric columns and existing contracts are unchanged. The original CSV is never modified and flagged cell contents are never included in the report.
+This emits a redacted `formula_prefix` issue for a selected string cell starting with a potentially formula-triggering character, including full-width variants, tab, CR, LF or NUL (older Python CSV parsers may instead reject a NUL-containing input as `invalid_csv`). Leading whitespace and BOM cannot hide a flagged prefix. Legitimate text beginning with a sign or @ can also be flagged; select columns deliberately. The default is disabled, so ordinary signed numeric columns and existing contracts are unchanged. The original CSV is never modified and flagged cell contents are never included in the report.
 
 This is a **risk detector, not a spreadsheet sanitizer or a safety guarantee**. It checks only opted-in string columns, using the selected CSV dialect; it does not inspect unselected columns or certify exports safe for all spreadsheet applications. See [OWASP's CSV injection guidance](https://community.owasp.org/attacks/CSV_Injection) for context and export-specific mitigations.
 
