@@ -46,6 +46,12 @@ This emits a redacted `formula_prefix` issue for a selected string cell starting
 
 This is a **risk detector, not a spreadsheet sanitizer or a safety guarantee**. It checks only opted-in string columns, using the selected CSV dialect; it does not inspect unselected columns or certify exports safe for all spreadsheet applications. See [OWASP's CSV injection guidance](https://community.owasp.org/attacks/CSV_Injection) for context and export-specific mitigations.
 
+## Check a contract before importing data
+
+Run `python csvguard.py --check-contract example-contract.json` to validate the contract without opening any CSV. This is useful for CI checks on schema changes before real input files are available. Exit 0 means the contract is valid, and exit 2 means invalid or unreadable contract. The success result includes `contract_check: true` and does not report CSV rows.
+
+Contracts reject repeated JSON member names at every nesting level instead of silently allowing the last value to overwrite a previous one. Non-standard `NaN` and infinity constants and excessively nested invalid contracts are rejected. Error messages never include untrusted member names. Existing well-formed contracts and CSV validation commands continue to work.
+
 ## In a CI/import pipeline
 
 Run the validator before your actual importer and fail on a non-zero exit:

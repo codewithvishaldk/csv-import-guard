@@ -149,6 +149,48 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertEqual(json.loads(result.stdout)["counts"], {"formula_prefix": 1})
 
+    def test_duplicate_contract_members_at_each_level(self):
+        for payload in (
+            '{"columns":{"id":{}},"columns":{"other":{}}}',
+            '{"columns":{"id":{},"id":{"nullable":true}}}',
+            '{"columns":{"id":{"required":true,"required":false}}}',
+            '{"columns":{"id":{}},"allow_extra":false,"allow_extra":true}',
+            r'{"columns":{"id":{},"\u0069d":{}}}',
+            '{"columns":{"SECRET":{"type":"string","type":"integer"}}}',
+        ):
+            with self.subTest(payload=payload):
+                self.schema.write_text(payload, encoding="utf-8")
+                with self.assertRaisesRegex(ContractError, "Duplicate JSON member") as ctx:
+                    load_contract(self.schema)
+                self.assertNotIn("SECRET", str(ctx.exception))
+
+    def test_nonfinite_contract_constants(self):
+        for value in ("NaN", "Infinity", "-Infinity"):
+            self.schema.write_text('{"columns":{"id":{}},"allow_extra":' + value + '}', encoding="utf-8")
+            with self.assertRaisesRegex(ContractError, "Non-finite JSON constant"):
+                load_contract(self.schema)
+
+    def test_excessively_nested_contract_is_rejected(self):
+        self.schema.write_text("[" * 2000 + "0" + "]" * 2000, encoding="utf-8")
+        with self.assertRaises(ContractError):
+            load_contract(self.schema)
+
+    def test_contract_check_cli(self):
+        script = Path(__file__).with_name("csvguard.py")
+        cmd = [sys.executable, str(script), "--check-contract", str(self.schema)]
+        result = subprocess.run(cmd, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(json.loads(result.stdout),
+                         {"schema_version": 1, "valid": True, "contract_check": True})
+        self.schema.write_text('{"columns":{"SECRET":{},"SECRET":{}}}', encoding="utf-8")
+        result = subprocess.run(cmd, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertNotIn("SECRET", result.stdout + result.stderr)
+        self.assertIn("Duplicate JSON member", json.loads(result.stdout)["contract_error"])
+        self.assertEqual(subprocess.run(cmd + ["input.csv"], capture_output=True).returncode, 2)
+        self.assertEqual(subprocess.run([sys.executable, str(script), "input.csv"],
+                                        capture_output=True).returncode, 2)
+
     def test_cli_exit_codes(self):
         script = Path(__file__).with_name("csvguard.py")
         source = self.root / "input.csv"

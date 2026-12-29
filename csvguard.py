@@ -23,10 +23,28 @@ class ContractError(ValueError):
     pass
 
 
+def reject_duplicate_members(pairs):
+    result = {}
+    for name, value in pairs:
+        if name in result:
+            # Never echo untrusted member names into logs.
+            raise ContractError("Duplicate JSON member in contract")
+        result[name] = value
+    return result
+
+
+def reject_nonfinite_constant(_value):
+    raise ContractError("Non-finite JSON constant in contract")
+
+
 def load_contract(path: Path) -> dict:
     try:
-        data = json.loads(path.read_text(encoding="utf-8-sig"))
-    except (OSError, UnicodeError, json.JSONDecodeError):
+        data = json.loads(path.read_text(encoding="utf-8-sig"),
+                          object_pairs_hook=reject_duplicate_members,
+                          parse_constant=reject_nonfinite_constant)
+    except ContractError:
+        raise
+    except (OSError, UnicodeError, ValueError, RecursionError):
         raise ContractError("Cannot read valid JSON contract") from None
     if not isinstance(data, dict) or set(data) - {"columns", "unique", "allow_extra"}:
         raise ContractError("Invalid contract fields")
@@ -161,18 +179,28 @@ def validate(path: Path, contract: dict, limit: int = 100, delimiter: str = ",")
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("csv_file", type=Path)
-    parser.add_argument("contract", type=Path)
+    parser.add_argument("csv_file", type=Path, nargs="?")
+    parser.add_argument("contract", type=Path, nargs="?")
+    parser.add_argument("--check-contract", type=Path, metavar="CONTRACT",
+                        help="validate the JSON contract without opening a CSV")
     parser.add_argument("--max-issues", type=int, default=100)
     parser.add_argument("--delimiter", choices=[",", ";", "\t"], default=",")
     args = parser.parse_args(argv)
     if args.max_issues < 0:
         parser.error("--max-issues must be nonnegative")
+    if args.check_contract is not None:
+        if args.csv_file is not None or args.contract is not None:
+            parser.error("--check-contract cannot be combined with positional arguments")
+    elif args.csv_file is None or args.contract is None:
+        parser.error("provide CSV and contract paths, or --check-contract CONTRACT")
     try:
-        contract = load_contract(args.contract)
+        contract = load_contract(args.check_contract if args.check_contract is not None else args.contract)
     except ContractError as exc:
         print(json.dumps({"valid": False, "contract_error": str(exc)}))
         return 2
+    if args.check_contract is not None:
+        print(json.dumps({"schema_version": 1, "valid": True, "contract_check": True}))
+        return 0
     report = validate(args.csv_file, contract, args.max_issues, args.delimiter)
     print(json.dumps(report, indent=2))
     if "unreadable_input" in report["counts"]:
