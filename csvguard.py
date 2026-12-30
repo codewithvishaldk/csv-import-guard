@@ -54,7 +54,8 @@ def load_contract(path: Path) -> dict:
     for name, spec in cols.items():
         if not NAME.fullmatch(name) or not isinstance(spec, dict):
             raise ContractError("Invalid column declaration")
-        if set(spec) - {"type", "required", "nullable", "reject_formula_prefix"}:
+        if set(spec) - {"type", "required", "nullable", "reject_formula_prefix",
+                        "minimum", "maximum", "min_length", "max_length"}:
             raise ContractError("Unknown column options")
         if not isinstance(spec.get("type", "string"), str) or spec.get("type", "string") not in TYPES:
             raise ContractError("Unknown column type")
@@ -62,6 +63,7 @@ def load_contract(path: Path) -> dict:
             raise ContractError("Column flags must be booleans")
         if spec.get("reject_formula_prefix", False) and spec.get("type", "string") != "string":
             raise ContractError("reject_formula_prefix is only supported on string columns")
+        compile_bounds(spec)
     if type(data.get("allow_extra", False)) is not bool:
         raise ContractError("allow_extra must be a boolean")
     groups = data.get("unique", [])
@@ -91,6 +93,54 @@ def parse_value(value: str, kind: str):
     raise ValueError("type")
 
 
+def compile_bounds(spec: dict) -> dict:
+    """Validate and parse optional constraints exactly once per column."""
+    kind = spec.get("type", "string")
+    result = {}
+    for key in ("minimum", "maximum"):
+        if key not in spec:
+            continue
+        if kind not in {"integer", "decimal", "date"}:
+            raise ContractError("Value bounds require integer, decimal or date columns")
+        value = spec[key]
+        # Quoted decimal literals avoid binary floating-point conversion.
+        if type(value) is int and kind != "date":
+            try:
+                value = str(value)
+            except ValueError:
+                raise ContractError("Invalid value bound") from None
+        if not isinstance(value, str):
+            raise ContractError("Value bounds require exact strings or JSON integers")
+        try:
+            result[key] = parse_value(value, kind)
+        except (ValueError, InvalidOperation, OverflowError):
+            raise ContractError("Invalid value bound") from None
+    if "minimum" in result and "maximum" in result and result["minimum"] > result["maximum"]:
+        raise ContractError("Minimum exceeds maximum")
+    for key in ("min_length", "max_length"):
+        if key not in spec:
+            continue
+        value = spec[key]
+        if kind != "string" or type(value) is not int or value < 0:
+            raise ContractError("Length bounds require nonnegative integers on string columns")
+        result[key] = value
+    if "min_length" in result and "max_length" in result and result["min_length"] > result["max_length"]:
+        raise ContractError("Minimum length exceeds maximum length")
+    return result
+
+
+def constraint_issues(value, bounds: dict):
+    """Yield redacted issue codes without exposing values or limits."""
+    if "minimum" in bounds and value < bounds["minimum"]:
+        yield "below_minimum"
+    if "maximum" in bounds and value > bounds["maximum"]:
+        yield "above_maximum"
+    if "min_length" in bounds and len(value) < bounds["min_length"]:
+        yield "below_min_length"
+    if "max_length" in bounds and len(value) > bounds["max_length"]:
+        yield "above_max_length"
+
+
 def has_formula_prefix(raw: str) -> bool:
     """Conservative check of the first non-space character, retaining control prefixes."""
     for char in raw:
@@ -106,6 +156,7 @@ def validate(path: Path, contract: dict, limit: int = 100, delimiter: str = ",")
     counts = Counter()
     rows = 0
     cols = contract["columns"]
+    bounds = {name: compile_bounds(spec) for name, spec in cols.items()}
     groups = contract.get("unique", [])
     seen = [{} for _ in groups]
 
@@ -160,6 +211,9 @@ def validate(path: Path, contract: dict, limit: int = 100, delimiter: str = ",")
                             parsed[name] = parse_value(value, spec.get("type", "string"))
                         except (ValueError, InvalidOperation, OverflowError):
                             error("invalid_type", line, name)
+                            continue
+                        for code in constraint_issues(parsed[name], bounds[name]):
+                            error(code, line, name)
                     for group, already in zip(groups, seen):
                         if not all(name in parsed for name in group):
                             continue

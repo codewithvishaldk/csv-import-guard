@@ -191,6 +191,96 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(subprocess.run([sys.executable, str(script), "input.csv"],
                                         capture_output=True).returncode, 2)
 
+    def set_column_bounds(self, column, **options):
+        self.contract["columns"][column].update(options)
+        self.schema.write_text(json.dumps(self.contract), encoding="utf-8")
+
+    def test_inclusive_numeric_and_date_bounds(self):
+        self.set_column_bounds("id", minimum=1, maximum="3")
+        self.set_column_bounds("amount", minimum="0.1", maximum="0.3")
+        self.set_column_bounds("date", minimum="2024-02-29", maximum="2026-01-01")
+        r = self.report(self.header + "1,north,0.10,true,2024-02-29\n"
+                        "3,north,0.30,false,2026-01-01\n")
+        self.assertTrue(r["valid"])
+
+    def test_out_of_range_values_are_redacted(self):
+        self.set_column_bounds("id", minimum=1, maximum=9)
+        self.set_column_bounds("amount", minimum="0.1", maximum="0.3")
+        self.set_column_bounds("date", minimum="2024-01-01", maximum="2026-01-01")
+        r = self.report(self.header + "0,north,0.099999999999999999999,true,2023-12-31\n"
+                        "99,north,0.300000000000000000001,true,2026-01-02\n")
+        self.assertEqual(r["counts"], {"above_maximum": 3, "below_minimum": 3})
+        self.assertNotIn("0.099999", json.dumps(r))
+        self.assertNotIn("2023-12-31", json.dumps(r))
+
+    def test_text_length_after_trim_and_nullable(self):
+        self.set_column_bounds("memo", min_length=2, max_length=4)
+        r = self.report(self.header.strip() + ",memo\n1,north,1,true,2026-01-01, a \n"
+                        "2,north,1,true,2026-01-01, café \n3,north,1,true,2026-01-01,\n"
+                        "4,north,1,true,2026-01-01, SECRET \n")
+        self.assertEqual(r["counts"], {"above_max_length": 1, "below_min_length": 1})
+        self.assertNotIn("SECRET", json.dumps(r))
+        self.assertTrue(self.report(self.header + "1,north,1,true,2026-01-01\n")["valid"])
+
+    def test_invalid_type_does_not_duplicate_bound_error(self):
+        self.set_column_bounds("amount", minimum=0)
+        r = self.report(self.header + "1,north,invalid,true,2026-01-01\n")
+        self.assertEqual(r["counts"], {"invalid_type": 1})
+
+    def test_bound_errors_are_counted_despite_limit(self):
+        self.set_column_bounds("id", minimum=4)
+        r = self.report(self.header + "1,north,1,true,2026-01-01\n"
+                        "1,north,1,true,2026-01-01\n", limit=0)
+        self.assertEqual(r["counts"], {"below_minimum": 2, "duplicate_key": 1})
+        self.assertEqual(r["issues"], [])
+        self.assertTrue(r["truncated"])
+
+    def test_bad_bounds_rejected_without_echo(self):
+        cases = [
+            ("memo", {"minimum": "SECRET"}),
+            ("active", {"maximum": 1}),
+            ("date", {"minimum": "2026-02-29"}),
+            ("date", {"minimum": 2026}),
+            ("id", {"minimum": True}),
+            ("id", {"minimum": "1.1"}),
+            ("amount", {"maximum": 0.3}),
+            ("amount", {"maximum": "NaN"}),
+            ("amount", {"minimum": "SECRET"}),
+            ("id", {"minimum": 6, "maximum": 5}),
+            ("id", {"min_length": 1}),
+            ("memo", {"min_length": True}),
+            ("memo", {"max_length": -1}),
+            ("memo", {"min_length": 5, "max_length": 4}),
+        ]
+        for col, options in cases:
+            with self.subTest(col=col, options=options):
+                original = self.contract["columns"][col].copy()
+                self.set_column_bounds(col, **options)
+                try:
+                    with self.assertRaises(ContractError) as ctx:
+                        load_contract(self.schema)
+                    self.assertNotIn("SECRET", str(ctx.exception))
+                finally:
+                    self.contract["columns"][col] = original
+
+    def test_bounds_cli_contract_and_input_exit_codes(self):
+        script = Path(__file__).with_name("csvguard.py")
+        self.set_column_bounds("amount", minimum="0.1")
+        source = self.root / "input.csv"
+        source.write_text(self.header + "1,north,0.01,true,2026-01-01\n", encoding="utf-8")
+        check = subprocess.run([sys.executable, str(script), "--check-contract", str(self.schema)],
+                               capture_output=True, text=True)
+        self.assertEqual(check.returncode, 0)
+        result = subprocess.run([sys.executable, str(script), str(source), str(self.schema)],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(json.loads(result.stdout)["counts"], {"below_minimum": 1})
+        self.set_column_bounds("amount", minimum="SECRET")
+        check = subprocess.run([sys.executable, str(script), "--check-contract", str(self.schema)],
+                               capture_output=True, text=True)
+        self.assertEqual(check.returncode, 2)
+        self.assertNotIn("SECRET", check.stdout + check.stderr)
+
     def test_cli_exit_codes(self):
         script = Path(__file__).with_name("csvguard.py")
         source = self.root / "input.csv"

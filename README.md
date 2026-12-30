@@ -34,6 +34,25 @@ Types: string, integer, decimal (no exponent or currency symbol), ISO date (YYYY
 
 Output is JSON with a versioned schema, total rows, per-code counts, and bounded issue list. Use `--max-issues 20` to cap details without losing counts, or `--delimiter ";"` for semicolon-separated exports. Logical row 1 is the header, even for quoted multiline records. Unknown header names are deliberately suppressed.
 
+## Optional value and text bounds
+
+Types alone cannot prevent valid-looking but impossible inventory or date values. Add inclusive bounds to numeric or date columns and character-count limits to strings:
+
+```json
+{
+  "columns": {
+    "quantity": {"type": "integer", "minimum": 0, "maximum": 10000},
+    "unit_price": {"type": "decimal", "minimum": "0.00", "maximum": "99999.99"},
+    "received": {"type": "date", "minimum": "2024-01-01", "maximum": "2027-12-31"},
+    "sku": {"type": "string", "min_length": 2, "max_length": 32}
+  }
+}
+```
+
+Numeric bounds use JSON integers or quoted exact numeric strings (quote fractional decimal bounds to avoid binary floating-point rounding); dates use ISO strings. Length limits are nonnegative JSON integers counting Unicode code points after normal cell trimming, not bytes. Invalid option types, reversed bounds, and bounds on unsupported column types are contract errors. Nullable blank cells and absent optional columns bypass bounds; invalid types report only their type error. Duplicate-key checks still run on successfully parsed values. Bounds are optional and reports use issue codes `below_minimum`, `above_maximum`, `below_min_length`, and `above_max_length` without exposing values or bound literals.
+
+These are intentionally lightweight, project-specific constraints inspired by common tabular-data validation needs (see the [Table Schema constraints specification](https://specs.frictionlessdata.io/table-schema/#constraints)); this CLI does not implement the full Table Schema standard.
+
 ## Optional spreadsheet formula-risk check
 
 For text fields that may later be opened in a spreadsheet, opt into a conservative prefix check:
