@@ -281,6 +281,74 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(check.returncode, 2)
         self.assertNotIn("SECRET", check.stdout + check.stderr)
 
+    def test_enum_matches_typed_values(self):
+        self.set_column_bounds("id", enum=[1, "002"])
+        self.set_column_bounds("amount", enum=["1.20", 2])
+        self.set_column_bounds("active", enum=[True])
+        self.set_column_bounds("date", enum=["2026-01-01"])
+        self.set_column_bounds("region", enum=["north", "south"])
+        r = self.report(self.header + "01,north,1.200,1,2026-01-01\n"
+                        "2,south,2.0,TRUE,2026-01-01\n")
+        self.assertTrue(r["valid"])
+        r = self.report(self.header + "3,PRIVATE,1.20000001,false,2026-01-02\n")
+        self.assertEqual(r["counts"], {"not_in_enum": 5})
+        self.assertNotIn("PRIVATE", json.dumps(r))
+        self.assertNotIn("1.20000001", json.dumps(r))
+
+    def test_enum_nullable_optional_and_invalid_type(self):
+        self.set_column_bounds("memo", enum=["ok"])
+        self.set_column_bounds("id", enum=[1])
+        self.assertTrue(self.report(self.header + "1,north,1,true,2026-01-01\n")["valid"])
+        r = self.report(self.header.strip() + ",memo\n1,north,1,true,2026-01-01,  \n"
+                        "x,north,1,true,2026-01-01, ok \n")
+        self.assertEqual(r["counts"], {"invalid_type": 1})
+
+    def test_enum_composes_with_bounds_and_issue_limit(self):
+        self.set_column_bounds("id", enum=[3, 4], minimum=2)
+        r = self.report(self.header + "1,north,1,true,2026-01-01\n"
+                        "1,north,1,true,2026-01-01\n", limit=1)
+        self.assertEqual(r["counts"], {"below_minimum": 2, "duplicate_key": 1, "not_in_enum": 2})
+        self.assertEqual(len(r["issues"]), 1)
+        self.assertTrue(r["truncated"])
+
+    def test_malformed_enum_and_logical_duplicates(self):
+        cases = [
+            ("id", []), ("id", "SECRET"), ("id", [True]), ("id", [1.5]),
+            ("id", [1, "01"]), ("amount", ["1.0", "1.00"]),
+            ("amount", ["NaN"]), ("amount", [0.1]), ("date", ["2026-02-29"]),
+            ("active", [True, "1"]), ("active", [1]), ("memo", [None]),
+            ("memo", [" "]), ("memo", ["ok", " ok "]), ("memo", [{"private": "SECRET"}]),
+            ("memo", [123]), ("id", ["SECRET"]),
+        ]
+        for column, values in cases:
+            with self.subTest(column=column, values=values):
+                original = self.contract["columns"][column].copy()
+                self.set_column_bounds(column, enum=values)
+                try:
+                    with self.assertRaises(ContractError) as ctx:
+                        load_contract(self.schema)
+                    self.assertNotIn("SECRET", str(ctx.exception))
+                finally:
+                    self.contract["columns"][column] = original
+
+    def test_enum_cli_lint_and_validation(self):
+        script = Path(__file__).with_name("csvguard.py")
+        self.set_column_bounds("region", enum=["north"])
+        source = self.root / "input.csv"
+        source.write_text(self.header + "1,south,1,true,2026-01-01\n", encoding="utf-8")
+        check = subprocess.run([sys.executable, str(script), "--check-contract", str(self.schema)],
+                               capture_output=True, text=True)
+        self.assertEqual(check.returncode, 0)
+        result = subprocess.run([sys.executable, str(script), str(source), str(self.schema)],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(json.loads(result.stdout)["counts"], {"not_in_enum": 1})
+        self.assertNotIn("south", result.stdout)
+        self.set_column_bounds("region", enum=[])
+        check = subprocess.run([sys.executable, str(script), "--check-contract", str(self.schema)],
+                               capture_output=True, text=True)
+        self.assertEqual(check.returncode, 2)
+
     def test_cli_exit_codes(self):
         script = Path(__file__).with_name("csvguard.py")
         source = self.root / "input.csv"

@@ -53,6 +53,32 @@ Numeric bounds use JSON integers or quoted exact numeric strings (quote fraction
 
 These are intentionally lightweight, project-specific constraints inspired by common tabular-data validation needs (see the [Table Schema constraints specification](https://specs.frictionlessdata.io/table-schema/#constraints)); this CLI does not implement the full Table Schema standard.
 
+## Optional allowed-value lists
+
+Use `enum` to reject unexpected status codes, warehouse names or other categorical import values before the database sees them:
+
+```json
+{
+  "columns": {
+    "status": {"type": "string", "enum": ["pending", "shipped", "cancelled"]},
+    "priority": {"type": "integer", "enum": [1, 2, 3]},
+    "rate": {"type": "decimal", "enum": ["0.10", "0.25"]},
+    "active": {"type": "boolean", "enum": [true]}
+  }
+}
+```
+
+Lists must be nonempty, with unique logical values of the declared type.
+Strings are trimmed and compared case-sensitively; numbers and booleans compare
+as parsed values (for example, integer `01` matches `1`). Decimal entries
+must be quoted exact literals or JSON integers, dates ISO strings, and booleans
+JSON booleans or supported boolean strings. Null, blank, fractional JSON
+numbers and duplicate logical values are invalid contract declarations.
+Nullable blank cells and absent optional columns skip the check.
+A disallowed value reports only `not_in_enum` and the declared column and
+row, without printing the value or the allowed list. Other constraints
+still apply independently. Inspired by [Table Schema's enum constraint](https://specs.frictionlessdata.io/table-schema/#constraints).
+
 ## Optional spreadsheet formula-risk check
 
 For text fields that may later be opened in a spreadsheet, opt into a conservative prefix check:

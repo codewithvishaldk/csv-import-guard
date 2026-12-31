@@ -55,7 +55,7 @@ def load_contract(path: Path) -> dict:
         if not NAME.fullmatch(name) or not isinstance(spec, dict):
             raise ContractError("Invalid column declaration")
         if set(spec) - {"type", "required", "nullable", "reject_formula_prefix",
-                        "minimum", "maximum", "min_length", "max_length"}:
+                        "minimum", "maximum", "min_length", "max_length", "enum"}:
             raise ContractError("Unknown column options")
         if not isinstance(spec.get("type", "string"), str) or spec.get("type", "string") not in TYPES:
             raise ContractError("Unknown column type")
@@ -126,11 +126,37 @@ def compile_bounds(spec: dict) -> dict:
         result[key] = value
     if "min_length" in result and "max_length" in result and result["min_length"] > result["max_length"]:
         raise ContractError("Minimum length exceeds maximum length")
+    if "enum" in spec:
+        values = spec["enum"]
+        if not isinstance(values, list) or not values:
+            raise ContractError("enum must be a nonempty array")
+        allowed = set()
+        for item in values:
+            # Match the same logical representation as parsed CSV cells.
+            if type(item) is bool and kind == "boolean":
+                item = "true" if item else "false"
+            elif type(item) is int and kind in {"integer", "decimal"}:
+                try:
+                    item = str(item)
+                except ValueError:
+                    raise ContractError("Invalid enum value") from None
+            if not isinstance(item, str) or not item.strip():
+                raise ContractError("Invalid enum value")
+            try:
+                value = parse_value(item.strip(), kind)
+            except (ValueError, InvalidOperation, OverflowError):
+                raise ContractError("Invalid enum value") from None
+            if value in allowed:
+                raise ContractError("Duplicate logical enum value")
+            allowed.add(value)
+        result["enum"] = frozenset(allowed)
     return result
 
 
 def constraint_issues(value, bounds: dict):
     """Yield redacted issue codes without exposing values or limits."""
+    if "enum" in bounds and value not in bounds["enum"]:
+        yield "not_in_enum"
     if "minimum" in bounds and value < bounds["minimum"]:
         yield "below_minimum"
     if "maximum" in bounds and value > bounds["maximum"]:
