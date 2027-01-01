@@ -349,6 +349,75 @@ class GuardTests(unittest.TestCase):
                                capture_output=True, text=True)
         self.assertEqual(check.returncode, 2)
 
+    def test_decimal_shape_exact_fit_and_redundant_zeros(self):
+        self.set_column_bounds("amount", precision=5, scale=2)
+        values = ["999.99", "-999.9900", "+0001.2000", ".0100", "0", "-0.0000"]
+        rows = "".join(f"{i},north,{v},true,2026-01-01\n" for i, v in enumerate(values))
+        self.assertTrue(self.report(self.header + rows)["valid"])
+
+    def test_decimal_shape_rejects_rounding_and_overflow_without_values(self):
+        self.set_column_bounds("amount", precision=5, scale=2)
+        r = self.report(self.header + "1,north,1000.001,true,2026-01-01\n"
+                        "2,north,-999.991,true,2026-01-01\n"
+                        "3,north,1000,true,2026-01-01\n")
+        self.assertEqual(r["counts"], {"decimal_integer_digits": 2, "decimal_scale": 2})
+        self.assertNotIn("1000.001", json.dumps(r))
+        self.assertEqual({issue["column"] for issue in r["issues"]}, {"amount"})
+
+    def test_decimal_shape_all_fraction_and_integer_only(self):
+        self.set_column_bounds("amount", precision=2, scale=2)
+        self.assertTrue(self.report(self.header + "1,north,.99,true,2026-01-01\n")["valid"])
+        self.assertEqual(self.report(self.header + "1,north,1,true,2026-01-01\n")["counts"],
+                         {"decimal_integer_digits": 1})
+        self.set_column_bounds("amount", precision=2, scale=0)
+        self.assertTrue(self.report(self.header + "1,north,-99.000,true,2026-01-01\n")["valid"])
+        self.assertEqual(self.report(self.header + "1,north,0.01,true,2026-01-01\n")["counts"],
+                         {"decimal_scale": 1})
+
+    def test_decimal_shape_is_context_independent(self):
+        from decimal import localcontext
+        self.set_column_bounds("amount", precision=40, scale=10)
+        with localcontext() as context:
+            context.prec = 3
+            good = "123456789012345678901234567890.1234567890"
+            self.assertTrue(self.report(self.header + f"1,north,{good},true,2026-01-01\n")["valid"])
+            self.assertEqual(self.report(self.header + f"1,north,{good}1,true,2026-01-01\n")["counts"],
+                             {"decimal_scale": 1})
+            self.assertEqual(self.report(self.header + f"1,north,1{good},true,2026-01-01\n")["counts"],
+                             {"decimal_integer_digits": 1})
+
+    def test_decimal_shape_strict_contract_declarations(self):
+        cases = [
+            ("amount", {"precision": 5}), ("amount", {"scale": 2}),
+            ("amount", {"precision": True, "scale": 0}),
+            ("amount", {"precision": 5, "scale": False}),
+            ("amount", {"precision": 5, "scale": 6}),
+            ("amount", {"precision": 0, "scale": 0}),
+            ("amount", {"precision": 1001, "scale": 0}),
+            ("amount", {"precision": 5, "scale": -1}),
+            ("amount", {"precision": "SECRET", "scale": 2}),
+            ("id", {"precision": 5, "scale": 2}),
+        ]
+        for column, options in cases:
+            with self.subTest(column=column, options=options):
+                original = self.contract["columns"][column].copy()
+                self.set_column_bounds(column, **options)
+                try:
+                    with self.assertRaises(ContractError) as ctx:
+                        load_contract(self.schema)
+                    self.assertNotIn("SECRET", str(ctx.exception))
+                finally:
+                    self.contract["columns"][column] = original
+
+    def test_decimal_shape_nullable_and_existing_constraints(self):
+        self.set_column_bounds("amount", precision=3, scale=1, maximum="20.0", nullable=True)
+        r = self.report(self.header + "1,north,,true,2026-01-01\n"
+                        "2,north,invalid,true,2026-01-01\n"
+                        "3,north,21.12,true,2026-01-01\n", limit=1)
+        self.assertEqual(r["counts"], {"above_maximum": 1, "decimal_scale": 1, "invalid_type": 1})
+        self.assertTrue(r["truncated"])
+        self.assertEqual(len(r["issues"]), 1)
+
     def test_cli_exit_codes(self):
         script = Path(__file__).with_name("csvguard.py")
         source = self.root / "input.csv"

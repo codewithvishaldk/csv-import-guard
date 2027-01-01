@@ -53,6 +53,35 @@ Numeric bounds use JSON integers or quoted exact numeric strings (quote fraction
 
 These are intentionally lightweight, project-specific constraints inspired by common tabular-data validation needs (see the [Table Schema constraints specification](https://specs.frictionlessdata.io/table-schema/#constraints)); this CLI does not implement the full Table Schema standard.
 
+## Optional exact decimal precision and scale
+
+Avoid silent rounding or numeric overflow in fixed-point database imports.
+For a target with an ordinary nonnegative scale no greater than its precision,
+declare both:
+
+```json
+{"columns": {"unit_price": {"type": "decimal", "precision": 8, "scale": 2}}}
+```
+
+This allows up to six digits to the left of the decimal point and two
+significant fractional places. The validator rejects values that would need
+rounding or exceed the integer capacity; it never rounds or rewrites them.
+For example, `123.4500` fits exactly, while `123.451` and `1000000` do not.
+Leading zeros, redundant trailing fractional zeros, signs and signed zero
+do not consume capacity. Counts are exact even for long decimal coefficients,
+independent of Python's decimal arithmetic precision.
+
+Both options must be integers on a decimal column, with precision 1–1000
+and scale 0–precision. They are optional and do not affect older contracts.
+Reports use `decimal_integer_digits` and `decimal_scale` without exposing the
+values or limits. Other constraints still apply; nullable blanks skip checks,
+and invalid decimal syntax reports `invalid_type`.
+
+This is a strict preflight check, not a database emulator. Vendor-specific
+negative or greater-than-precision scales are not supported. See
+[PostgreSQL numeric types](https://www.postgresql.org/docs/current/datatype-numeric.html)
+for an example of database rounding and overflow behavior.
+
 ## Optional allowed-value lists
 
 Use `enum` to reject unexpected status codes, warehouse names or other categorical import values before the database sees them:

@@ -55,7 +55,8 @@ def load_contract(path: Path) -> dict:
         if not NAME.fullmatch(name) or not isinstance(spec, dict):
             raise ContractError("Invalid column declaration")
         if set(spec) - {"type", "required", "nullable", "reject_formula_prefix",
-                        "minimum", "maximum", "min_length", "max_length", "enum"}:
+                        "minimum", "maximum", "min_length", "max_length", "enum",
+                        "precision", "scale"}:
             raise ContractError("Unknown column options")
         if not isinstance(spec.get("type", "string"), str) or spec.get("type", "string") not in TYPES:
             raise ContractError("Unknown column type")
@@ -126,6 +127,12 @@ def compile_bounds(spec: dict) -> dict:
         result[key] = value
     if "min_length" in result and "max_length" in result and result["min_length"] > result["max_length"]:
         raise ContractError("Minimum length exceeds maximum length")
+    if "precision" in spec or "scale" in spec:
+        precision, scale = spec.get("precision"), spec.get("scale")
+        if (kind != "decimal" or type(precision) is not int or type(scale) is not int
+                or not 1 <= precision <= 1000 or not 0 <= scale <= precision):
+            raise ContractError("Decimal precision and scale require integers with 1 <= precision <= 1000 and 0 <= scale <= precision")
+        result["decimal_shape"] = (precision, scale)
     if "enum" in spec:
         values = spec["enum"]
         if not isinstance(values, list) or not values:
@@ -153,8 +160,36 @@ def compile_bounds(spec: dict) -> dict:
     return result
 
 
+def decimal_digits(value: Decimal):
+    """Return exact integer and fractional digit counts, ignoring redundant zeros.
+
+    Decimal.normalize() can round a long coefficient under the current context;
+    count the stored digits directly instead, without arithmetic or conversion.
+    """
+    if value.is_zero():
+        return 0, 0
+    _, digits, exponent = value.as_tuple()
+    integer = max(0, len(digits) + exponent)
+    fractional = max(0, -exponent)
+    if fractional:
+        trailing = 0
+        for digit in reversed(digits):
+            if digit or trailing == fractional:
+                break
+            trailing += 1
+        fractional -= trailing
+    return integer, fractional
+
+
 def constraint_issues(value, bounds: dict):
     """Yield redacted issue codes without exposing values or limits."""
+    if "decimal_shape" in bounds:
+        precision, scale = bounds["decimal_shape"]
+        integer, fractional = decimal_digits(value)
+        if integer > precision - scale:
+            yield "decimal_integer_digits"
+        if fractional > scale:
+            yield "decimal_scale"
     if "enum" in bounds and value not in bounds["enum"]:
         yield "not_in_enum"
     if "minimum" in bounds and value < bounds["minimum"]:
